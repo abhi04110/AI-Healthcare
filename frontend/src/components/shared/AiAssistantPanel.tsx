@@ -339,7 +339,16 @@ export function AiAssistantPanel({
         },
       ]);
     } catch (err) {
-      toast.error('AI Assistant error', extractApiError(err));
+      const errMsg = extractApiError(err);
+      toast.error('AI Assistant error', errMsg);
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `err-${Date.now()}`,
+          role: 'assistant',
+          text: `⚠️ **AI Service Notice**\n\n${errMsg || 'AI assistant could not process your request at this time.'}\n\nPlease try asking again or verify that your provider is set to **Auto** or **Groq**.`,
+        },
+      ]);
     } finally {
       setLoading(false);
     }

@@ -66,6 +66,7 @@ import { PatientBillingPage } from '@/pages/patient/PatientBillingPage';
 import { PatientProfilePage } from '@/pages/patient/PatientProfilePage';
 import { PatientChatPage } from '@/pages/patient/PatientChatPage';
 import { StaffChatPage } from '@/pages/chat/StaffChatPage';
+import { GlowCursor } from '@/components/ui/GlowCursor';
 import type { UserRole } from '@/types/api';
 
 const ALL_STAFF_ROLES: UserRole[] = [
@@ -110,7 +111,19 @@ export function App() {
         <ToastProvider>
           <AuthProvider>
             <PreferencesProvider>
-              <Routes>
+              <div className="relative min-h-screen">
+                <GlowCursor
+                  color="#0284c7"
+                  secondaryColor="#38bdf8"
+                  intensity={1.2}
+                  trailWidth={3}
+                  linger={1.2}
+                  glow={1.2}
+                  clickBurst={true}
+                  theme="dark"
+                  className="fixed inset-0 pointer-events-none z-[9999]"
+                />
+                <Routes>
                 {/* Public Routes */}
                 <Route path="/" element={<LandingBookingPage />} />
                 <Route path="/book" element={<LandingBookingPage />} />
@@ -314,6 +327,7 @@ export function App() {
                 {/* Fallback */}
                 <Route path="*" element={<NotFoundPage />} />
               </Routes>
+              </div>
             </PreferencesProvider>
           </AuthProvider>
         </ToastProvider>

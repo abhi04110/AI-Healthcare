@@ -14,6 +14,11 @@ import json
 import os
 import re
 import zipfile
+
+# Prefer offline local cache for embeddings to prevent slow HF Hub network handshakes
+os.environ.setdefault("HF_HUB_OFFLINE", "1")
+os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
+os.environ.setdefault("ANONYMIZED_TELEMETRY", "False")
 from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
@@ -52,18 +57,45 @@ def _dependencies():
 @lru_cache(maxsize=1)
 def _embedding_model():
     _, model_class = _dependencies()
-    return model_class(RAG_EMBEDDING_MODEL)
+    # Check if model snapshot exists locally in HF cache to load instantaneously (0.5s) without online handshakes
+    try:
+        sanitized_name = "models--" + RAG_EMBEDDING_MODEL.replace("/", "--")
+        hub_dir = Path.home() / ".cache" / "huggingface" / "hub" / sanitized_name / "snapshots"
+        if hub_dir.exists():
+            snapshots = [s for s in hub_dir.iterdir() if s.is_dir()]
+            if snapshots:
+                return model_class(str(snapshots[0]))
+    except Exception:
+        pass
+
+    try:
+        return model_class(RAG_EMBEDDING_MODEL, local_files_only=True)
+    except Exception:
+        return model_class(RAG_EMBEDDING_MODEL)
 
 
 @lru_cache(maxsize=1)
 def _collection():
     chromadb, _ = _dependencies()
+    from chromadb.config import Settings
     Path(VECTOR_STORE_DIR).mkdir(parents=True, exist_ok=True)
-    client = chromadb.PersistentClient(path=str(VECTOR_STORE_DIR))
+    client = chromadb.PersistentClient(
+        path=str(VECTOR_STORE_DIR),
+        settings=Settings(anonymized_telemetry=False)
+    )
     return client.get_or_create_collection(
         name=COLLECTION_NAME,
         metadata={"hnsw:space": "cosine"},
     )
+
+
+def prewarm_rag_resources() -> None:
+    """Pre-warm embedding model and vector collection in background thread so user queries run instantaneously."""
+    try:
+        _embedding_model()
+        _collection()
+    except Exception:
+        pass
 
 
 def _manifest_path() -> Path:
@@ -876,51 +908,54 @@ def retrieve_medical_knowledge(
     if not question:
         return []
 
-    collection = _collection()
+    try:
+        collection = _collection()
+        count = collection.count()
+        if count == 0:
+            return []
 
-    if collection.count() == 0:
-        return []
+        model = _embedding_model()
 
-    model = _embedding_model()
+        query_vector = model.encode(
+            [question],
+            normalize_embeddings=True,
+        ).tolist()[0]
 
-    query_vector = model.encode(
-        [question],
-        normalize_embeddings=True,
-    ).tolist()[0]
+        limit = max(1, min(int(top_k or RAG_TOP_K), 8))
 
-    limit = max(1, min(int(top_k or RAG_TOP_K), 8))
-
-    result = collection.query(
-        query_embeddings=[query_vector],
-        n_results=min(limit, collection.count()),
-        include=["documents", "metadatas", "distances"],
-    )
-
-    documents = (result.get("documents") or [[]])[0]
-    metadatas = (result.get("metadatas") or [[]])[0]
-    distances = (result.get("distances") or [[]])[0]
-
-    retrieved = []
-
-    for text, metadata, distance in zip(
-        documents,
-        metadatas,
-        distances,
-    ):
-        metadata = metadata or {}
-        similarity = max(
-            0.0,
-            min(1.0, 1.0 - float(distance)),
+        result = collection.query(
+            query_embeddings=[query_vector],
+            n_results=min(limit, count),
+            include=["documents", "metadatas", "distances"],
         )
 
-        retrieved.append({
-            "text": text,
-            "source": metadata.get("source", "Unknown source"),
-            "page": metadata.get("page"),
-            "similarity": round(similarity, 4),
-        })
+        documents = (result.get("documents") or [[]])[0]
+        metadatas = (result.get("metadatas") or [[]])[0]
+        distances = (result.get("distances") or [[]])[0]
 
-    return retrieved
+        retrieved = []
+
+        for text, metadata, distance in zip(
+            documents,
+            metadatas,
+            distances,
+        ):
+            metadata = metadata or {}
+            similarity = max(
+                0.0,
+                min(1.0, 1.0 - float(distance)),
+            )
+
+            retrieved.append({
+                "text": text,
+                "source": metadata.get("source", "Unknown source"),
+                "page": metadata.get("page"),
+                "similarity": round(similarity, 4),
+            })
+
+        return retrieved
+    except Exception:
+        return []
 
 
 def format_medical_knowledge_context(

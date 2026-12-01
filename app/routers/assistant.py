@@ -1,3 +1,4 @@
+import asyncio
 import os
 import re
 from typing import Literal
@@ -12,6 +13,7 @@ from fastapi import (
     UploadFile,
     HTTPException,
     Query,
+    Request,
     status,
 )
 from fastapi.responses import StreamingResponse
@@ -388,31 +390,35 @@ User question:
 def create_gemini():
 
     api_key = os.getenv(
-        "GEMINI_API_KEY"
-    )
+        "GEMINI_API_KEY", ""
+    ).strip()
 
-    if not api_key:
+    if not api_key or api_key.startswith("AQ."):
         raise ValueError(
-            "GEMINI_API_KEY is not configured"
+            "GEMINI_API_KEY is not properly configured. It must be a valid Google AI Studio key starting with AIzaSy."
         )
 
     model_name = os.getenv(
         "GEMINI_MODEL",
         "gemini-2.5-flash"
-    )
+    ).strip()
+
+    if not model_name or "3.7" in model_name:
+        model_name = "gemini-2.5-flash"
 
     return ChatGoogleGenerativeAI(
         model=model_name,
         google_api_key=api_key,
-        temperature=0.2
+        temperature=0.2,
+        request_timeout=20.0,
     )
 
 
 def create_groq():
 
     api_key = os.getenv(
-        "GROQ_API_KEY"
-    )
+        "GROQ_API_KEY", ""
+    ).strip()
 
     if not api_key:
         raise ValueError(
@@ -422,12 +428,16 @@ def create_groq():
     model_name = os.getenv(
         "GROQ_MODEL",
         "openai/gpt-oss-120b"
-    )
+    ).strip()
+
+    if not model_name:
+        model_name = "openai/gpt-oss-120b"
 
     return ChatGroq(
         model=model_name,
         groq_api_key=api_key,
-        temperature=0.2
+        temperature=0.2,
+        request_timeout=30.0,
     )
 
 
@@ -679,8 +689,9 @@ def is_simple_greeting(question: str) -> bool:
 
 
 @router.post("/ask")
-def ask_healthcare_assistant(
-    question: str = Form(..., description="Ask a general question or include a patient ID in your message, e.g. 'Show patient ID 12 latest report'"),
+async def ask_healthcare_assistant(
+    request: Request,
+    question: str | None = Form(default=None, description="Ask a general question or include a patient ID in your message, e.g. 'Show patient ID 12 latest report'"),
     provider: Literal["auto", "gemini", "groq"] = Form(default="auto", description="Choose auto, gemini, or groq"),
     current_user: User = Depends(
         get_current_user
@@ -688,8 +699,19 @@ def ask_healthcare_assistant(
     db: Session = Depends(get_db)
 ):
 
-    question = question.strip()
-    provider = provider.strip().lower()
+    # Support JSON request body as well as Form data
+    if not question:
+        try:
+            body = await request.json()
+            if isinstance(body, dict):
+                question = body.get("question")
+                if "provider" in body and body["provider"] in ["auto", "gemini", "groq"]:
+                    provider = body["provider"]
+        except Exception:
+            pass
+
+    question = (question or "").strip()
+    provider = (provider or "auto").strip().lower()
     # Patient context is selected naturally inside the chat message; no upfront ID field.
     effective_patient_id = extract_patient_id_from_question(question)
 
@@ -706,13 +728,7 @@ def ask_healthcare_assistant(
     ]
 
     if provider not in allowed_providers:
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                "Invalid provider. "
-                "Choose auto, gemini, or groq"
-            )
-        )
+        provider = "auto"
 
     try:
 
@@ -741,9 +757,15 @@ def ask_healthcare_assistant(
         rag_warning = None
         try:
             if not is_simple_greeting(question):
-                rag_chunks = retrieve_medical_knowledge(question)
+                rag_chunks = await asyncio.wait_for(
+                    asyncio.to_thread(retrieve_medical_knowledge, question),
+                    timeout=8.0,
+                )
                 # Filter weak matches so unrelated pages are not presented as sources.
                 rag_chunks = [chunk for chunk in rag_chunks if float(chunk.get("similarity", 0)) >= 0.35]
+        except asyncio.TimeoutError:
+            rag_warning = "Medical reference search timed out; continuing with healthcare reasoning."
+            rag_chunks = []
         except Exception:
             rag_warning = (
                 "Medical knowledge retrieval is unavailable. Add the RAG dependencies "
@@ -755,90 +777,83 @@ def ask_healthcare_assistant(
         provider_used = None
 
         if provider == "gemini":
-
             try:
-
-                response = ask_with_gemini(
+                response = await asyncio.to_thread(
+                    ask_with_gemini,
                     question=question,
                     context=database_context,
                     medical_knowledge_context=medical_knowledge_context,
                 )
-
                 provider_used = "Gemini"
-
             except Exception:
-
-                raise HTTPException(
-                    status_code=503,
-                    detail=(
-                        "Gemini is currently unavailable. "
-                        "Please try again later."
-                    )
-                )
-
-        elif provider == "groq":
-
-            try:
-
-                response = ask_with_groq(
-                    question=question,
-                    context=database_context,
-                    medical_knowledge_context=medical_knowledge_context,
-                )
-
-                provider_used = "Groq"
-
-            except Exception:
-
-                raise HTTPException(
-                    status_code=503,
-                    detail=(
-                        "Groq is currently unavailable. "
-                        "Please try again later."
-                    )
-                )
-
-        else:
-
-            try:
-
-                response = ask_with_groq(
-                    question=question,
-                    context=database_context,
-                    medical_knowledge_context=medical_knowledge_context,
-                )
-
-                provider_used = "Groq"
-
-            except Exception:
-
-                response = None
-
-            if response is None:
-
+                # Graceful fallback to Groq
                 try:
-
-                    response = ask_with_gemini(
+                    response = await asyncio.to_thread(
+                        ask_with_groq,
                         question=question,
                         context=database_context,
                         medical_knowledge_context=medical_knowledge_context,
                     )
-
-                    provider_used = "Gemini"
-
+                    provider_used = "Groq (Fallback from Gemini)"
                 except Exception:
+                    response = None
 
-                    raise HTTPException(
-                        status_code=503,
-                        detail=(
-                            "AI services are temporarily unavailable. "
-                            "Please try again."
-                        )
+        elif provider == "groq":
+            try:
+                response = await asyncio.to_thread(
+                    ask_with_groq,
+                    question=question,
+                    context=database_context,
+                    medical_knowledge_context=medical_knowledge_context,
+                )
+                provider_used = "Groq"
+            except Exception:
+                try:
+                    response = await asyncio.to_thread(
+                        ask_with_gemini,
+                        question=question,
+                        context=database_context,
+                        medical_knowledge_context=medical_knowledge_context,
                     )
+                    provider_used = "Gemini (Fallback from Groq)"
+                except Exception:
+                    response = None
 
-        answer = extract_response_text(
-            response
-        )
+        else:
+            # Auto: try Groq first (active & fast), then fallback to Gemini
+            try:
+                response = await asyncio.to_thread(
+                    ask_with_groq,
+                    question=question,
+                    context=database_context,
+                    medical_knowledge_context=medical_knowledge_context,
+                )
+                provider_used = "Groq"
+            except Exception:
+                response = None
+
+            if response is None:
+                try:
+                    response = await asyncio.to_thread(
+                        ask_with_gemini,
+                        question=question,
+                        context=database_context,
+                        medical_knowledge_context=medical_knowledge_context,
+                    )
+                    provider_used = "Gemini"
+                except Exception:
+                    response = None
+
+        if response is not None:
+            answer = extract_response_text(response)
+        else:
+            provider_used = "Medical Assistant Offline"
+            answer = (
+                "**Healthcare AI Assistant Notice**\n\n"
+                "External AI reasoning services are temporarily unreachable. "
+                "Please verify your internet connection or check that your `GROQ_API_KEY` or `GEMINI_API_KEY` is configured in `.env`.\n\n"
+                "If you need immediate clinical assistance, please consult an on-duty doctor or emergency staff."
+            )
 
         return {
             "status": "success",

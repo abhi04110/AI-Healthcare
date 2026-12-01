@@ -15,6 +15,7 @@ from app import models, hms_models, chat_models
 
 from app.services.ml_scheduler import ml_training_scheduler
 from app.services.rag_scheduler import rag_daily_scheduler
+from app.services.rag_service import prewarm_rag_resources
 from app.routers.auth import require_admin
 
 from app.routers import (
@@ -54,11 +55,12 @@ ensure_runtime_schema()
 async def lifespan(app: FastAPI):
     ml_task = asyncio.create_task(ml_training_scheduler())
     rag_task = asyncio.create_task(rag_daily_scheduler())
+    prewarm_task = asyncio.create_task(asyncio.to_thread(prewarm_rag_resources))
 
     try:
         yield
     finally:
-        tasks = [ml_task, rag_task]
+        tasks = [ml_task, rag_task, prewarm_task]
 
         for task in tasks:
             task.cancel()

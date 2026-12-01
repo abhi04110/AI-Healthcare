@@ -106,6 +106,7 @@ export const clinicalAiService = {
     const { data } = await api.post<AssistantAskResponse>(
       '/assistant/ask',
       toFormBody({ question, provider }),
+      { timeout: 120000 },
     );
     return data;
   },
