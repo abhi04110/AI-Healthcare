@@ -665,18 +665,105 @@ def extract_patient_id_from_question(question: str) -> int | None:
     return None
 
 
+def build_hospital_patient_summary(
+    current_user: User,
+    db: Session,
+) -> dict:
+    """Return exact accessible patient counts and a compact patient directory."""
+    patients = (
+        get_accessible_patient_query(db=db, current_user=current_user)
+        .order_by(Patient.id.asc())
+        .all()
+    )
+    patient_ids = [p.id for p in patients]
+
+    risk_breakdown: dict[str, int] = {}
+    if patient_ids:
+        latest_predictions = (
+            db.query(RiskPrediction)
+            .filter(RiskPrediction.patient_id.in_(patient_ids))
+            .order_by(RiskPrediction.patient_id.asc(), RiskPrediction.created_at.desc())
+            .all()
+        )
+        seen_patients: set[int] = set()
+        for pred in latest_predictions:
+            if pred.patient_id not in seen_patients:
+                seen_patients.add(pred.patient_id)
+                label = (pred.risk or "Unknown").strip()
+                risk_breakdown[label] = risk_breakdown.get(label, 0) + 1
+
+    return {
+        "total_accessible_patients": len(patients),
+        "risk_breakdown": risk_breakdown,
+        "patients_listed_count": min(len(patients), 50),
+        "patients": [
+            {
+                "id": p.id,
+                "patient_code": p.patient_code,
+                "name": p.name,
+                "age": p.age,
+                "gender": p.gender,
+            }
+            for p in patients[:50]
+        ],
+    }
+
+
 def asks_for_multiple_patients(question: str) -> bool:
-    """Only load multiple patients when the request clearly asks for a broad view."""
+    """Detect hospital-wide, patient count, or multi-patient summary requests."""
     text = question.lower()
     phrases = (
         "all patients", "all the patients", "overall patients", "hospital-wide",
         "hospital wide", "compare patients", "compare all", "patient comparison",
         "patients at high risk", "high risk patients", "risk distribution",
-        "overall risk", "total patients", "patient statistics", "across patients",
-        "sabhi patients", "saare patients", "sab patients", "kitne patients",
+        "overall risk", "total patients", "total patient", "patient statistics",
+        "across patients", "patient count", "patients count", "number of patient",
+        "how many patient", "patient in hospital", "patients in hospital",
+        "patient in the hospital", "patients in the hospital",
+        "list patients", "list all patients", "show all patients",
+        "sabhi patients", "saare patients", "sab patients", "kitne patient",
+        "kitne patients", "hospital me kitne", "hospital mein kitne",
         "high risk wale patients", "patients ka comparison",
     )
-    return any(phrase in text for phrase in phrases)
+    if any(phrase in text for phrase in phrases):
+        return True
+    return bool(
+        re.search(
+            r"\b(how many|total|count|number of|list|show|kitne)\b.*\bpatients?\b",
+            text,
+        )
+    )
+
+
+def _needs_detailed_multi_patient_records(question: str) -> bool:
+    text = question.lower()
+    detail_terms = (
+        "compare", "comparison", "health record", "vitals", "glucose",
+        "blood pressure", "cholesterol", "bmi", "medical report", "reports",
+        "history", "high risk", "high-risk", "outliers", "risk factor",
+    )
+    return any(term in text for term in detail_terms)
+
+
+def should_skip_medical_knowledge_rag(
+    question: str,
+    effective_patient_id: int | None,
+    is_multi_patient: bool,
+) -> bool:
+    """Skip PDF knowledge base retrieval for greetings and pure database/count queries."""
+    if is_simple_greeting(question):
+        return True
+    if effective_patient_id is None and not is_multi_patient:
+        return False
+    text = question.lower()
+    clinical_reference_terms = (
+        "guideline", "guidelines", "who ", "who?", "target", "targets",
+        "treatment", "medication", "medicine", "drug", "symptom", "symptoms",
+        "cause", "causes", "prevention", "lifestyle", "diet", "dietary",
+        "recommendation", "policy", "privacy", "data protection", "what is",
+        "explain", "meaning", "definition", "normal range", "reference",
+    )
+    return not any(term in text for term in clinical_reference_terms)
 
 
 def is_simple_greeting(question: str) -> bool:
@@ -734,6 +821,7 @@ async def ask_healthcare_assistant(
 
         # Do not automatically expose every patient's records in an ordinary chat.
         # A specific patient is loaded only when selected in the field or named in chat.
+        is_multi_patient = False
         if effective_patient_id is not None:
             database_context = build_database_context(
                 current_user=current_user,
@@ -741,22 +829,33 @@ async def ask_healthcare_assistant(
                 patient_id=effective_patient_id,
             )
         elif asks_for_multiple_patients(question):
-            database_context = build_database_context(
+            is_multi_patient = True
+            summary = build_hospital_patient_summary(
                 current_user=current_user,
                 db=db,
-                patient_id=None,
             )
+            if _needs_detailed_multi_patient_records(question):
+                database_context = {
+                    "hospital_summary": summary,
+                    "patients_detail": build_database_context(
+                        current_user=current_user,
+                        db=db,
+                        patient_id=None,
+                    ),
+                }
+            else:
+                database_context = {
+                    "hospital_summary": summary,
+                }
         else:
             database_context = []
 
-        # Greetings do not need semantic retrieval; this prevents irrelevant citations
-        # (e.g. WHO hypertension pages for "hye") from appearing in the response.
-        # If the local knowledge base is not indexed yet, the existing assistant can
-        # still answer questions grounded in its authorized patient database context.
+        # Greetings and pure database/count queries do not need semantic PDF retrieval;
+        # this prevents irrelevant PDF citations from appearing on operational queries.
         rag_chunks = []
         rag_warning = None
         try:
-            if not is_simple_greeting(question):
+            if not should_skip_medical_knowledge_rag(question, effective_patient_id, is_multi_patient):
                 rag_chunks = await asyncio.wait_for(
                     asyncio.to_thread(retrieve_medical_knowledge, question),
                     timeout=8.0,

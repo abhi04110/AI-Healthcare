@@ -27,6 +27,7 @@ def create_icu_admission(
 ):
     if current_user.role not in {
         "admin",
+        "sub_admin",
         "doctor",
         "department_admin"
     }:
@@ -119,7 +120,7 @@ def get_icu_admissions(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    if current_user.role == "admin":
+    if current_user.role in {"admin", "sub_admin", "department_admin"}:
         return (
             db.query(ICUAdmission)
             .order_by(ICUAdmission.created_at.desc())
@@ -168,7 +169,7 @@ def get_icu_admission(
             detail="ICU admission not found"
         )
 
-    if current_user.role == "admin":
+    if current_user.role in {"admin", "sub_admin", "department_admin"}:
         return admission
 
     if current_user.role == "doctor":
@@ -205,6 +206,8 @@ def update_icu_status(
 ):
     if current_user.role not in {
         "admin",
+        "sub_admin",
+        "department_admin",
         "doctor",
         "nurse"
     }:

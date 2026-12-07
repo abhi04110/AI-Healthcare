@@ -32,7 +32,8 @@ from app.services.chat_service import (
     edit_chat_message,
     delete_chat_message,
     mark_chat_read,
-    get_staff_profile_detail
+    get_staff_profile_detail,
+    get_eligible_chat_recipient_ids
 )
 
 logger = logging.getLogger(__name__)
@@ -195,8 +196,22 @@ async def chat_websocket_endpoint(
                 }
                 if recipient_id:
                     await manager.send_personal_message(int(recipient_id), typing_payload)
-                else:
-                    await manager.broadcast(typing_payload)
+                elif user.role != "patient" and isinstance(channel_key, str):
+                    db_ws = SessionLocal()
+                    try:
+                        if channel_key == "hospital":
+                            target_ids = get_eligible_chat_recipient_ids(db_ws, "hospital")
+                        elif channel_key.startswith("dept:"):
+                            dept_id = int(channel_key.split(":", 1)[1])
+                            target_ids = get_eligible_chat_recipient_ids(db_ws, "department", department_id=dept_id)
+                        else:
+                            target_ids = []
+                    except Exception:
+                        target_ids = []
+                    finally:
+                        db_ws.close()
+                    if target_ids:
+                        await manager.broadcast_to_users(target_ids, typing_payload)
 
     except WebSocketDisconnect:
         await manager.disconnect(user.id, websocket)
@@ -290,7 +305,12 @@ async def send_message(
     }
 
     if payload.channel_type in ("hospital", "department"):
-        await manager.broadcast(event)
+        target_ids = get_eligible_chat_recipient_ids(
+            db,
+            channel_type=payload.channel_type,
+            department_id=payload.department_id,
+        )
+        await manager.broadcast_to_users(target_ids, event)
     elif payload.channel_type == "dm" and payload.recipient_id:
         await manager.send_personal_message(payload.recipient_id, event)
         await manager.send_personal_message(current_user.id, event)
@@ -357,7 +377,14 @@ async def edit_message(
         "type": "message_edited",
         "message": updated
     }
-    await manager.broadcast(event)
+    target_ids = get_eligible_chat_recipient_ids(
+        db,
+        channel_type=updated["channel_type"],
+        department_id=updated.get("department_id"),
+        sender_id=updated.get("sender_id"),
+        recipient_id=updated.get("recipient_id"),
+    )
+    await manager.broadcast_to_users(target_ids, event)
     return updated
 
 
@@ -380,7 +407,14 @@ async def delete_message(
         "type": "message_deleted",
         "message": deleted
     }
-    await manager.broadcast(event)
+    target_ids = get_eligible_chat_recipient_ids(
+        db,
+        channel_type=deleted["channel_type"],
+        department_id=deleted.get("department_id"),
+        sender_id=deleted.get("sender_id"),
+        recipient_id=deleted.get("recipient_id"),
+    )
+    await manager.broadcast_to_users(target_ids, event)
     return deleted
 
 
@@ -406,4 +440,4 @@ def get_staff_profile(
     db: Session = Depends(get_db)
 ):
     """Get full profile details for a staff member or patient."""
-    return get_staff_profile_detail(db=db, user_id=user_id)
+    return get_staff_profile_detail(db=db, user_id=user_id, current_user=current_user)

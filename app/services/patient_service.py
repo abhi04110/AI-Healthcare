@@ -105,7 +105,7 @@ def get_patients_service(
     current_user: User,
     db: Session
 ):
-    if current_user.role in {"admin", "sub_admin", "receptionist"}:
+    if current_user.role in {"admin", "sub_admin", "department_admin", "receptionist"}:
         query = db.query(Patient)
 
     elif current_user.role == "patient":
@@ -156,7 +156,7 @@ def get_patient_service(
             detail="Patient not found"
         )
 
-    if current_user.role in {"admin", "sub_admin", "receptionist"}:
+    if current_user.role in {"admin", "sub_admin", "department_admin", "receptionist"}:
         return patient
 
     if current_user.role == "patient":
@@ -390,7 +390,7 @@ def create_portal_account_service(
     current_user: User,
     db: Session
 ):
-    if current_user.role not in {"admin", "sub_admin", "receptionist"}:
+    if current_user.role not in {"admin", "sub_admin", "department_admin", "receptionist"}:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Only Admin, Sub-Admin, or Receptionist can create patient portal accounts"

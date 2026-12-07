@@ -32,6 +32,7 @@ def create_medicine(
 ):
     if current_user.role not in {
         "admin",
+        "sub_admin",
         "pharmacist",
         "department_admin"
     }:
@@ -80,6 +81,7 @@ def get_medicines(
 ):
     if current_user.role not in {
         "admin",
+        "sub_admin",
         "pharmacist",
         "department_admin",
         "doctor"
@@ -101,6 +103,37 @@ def get_medicines(
     )
 
 
+@router.get("/medicines/expiring")
+def get_expiring_medicines(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    if current_user.role not in {
+        "admin",
+        "sub_admin",
+        "pharmacist",
+        "department_admin"
+    }:
+        raise HTTPException(
+            status_code=403,
+            detail="Not authorized"
+        )
+
+    now = datetime.now(timezone.utc)
+
+    return (
+        db.query(Medicine)
+        .filter(
+            Medicine.is_active == True,
+            Medicine.expiry_date <= now
+        )
+        .order_by(
+            Medicine.expiry_date.asc()
+        )
+        .all()
+    )
+
+
 @router.get("/medicines/{medicine_id}")
 def get_medicine(
     medicine_id: int,
@@ -109,6 +142,7 @@ def get_medicine(
 ):
     if current_user.role not in {
         "admin",
+        "sub_admin",
         "pharmacist",
         "department_admin",
         "doctor"
@@ -145,6 +179,7 @@ def update_medicine_stock(
 ):
     if current_user.role not in {
         "admin",
+        "sub_admin",
         "pharmacist",
         "department_admin"
     }:
@@ -184,6 +219,7 @@ def deactivate_medicine(
 ):
     if current_user.role not in {
         "admin",
+        "sub_admin",
         "pharmacist",
         "department_admin"
     }:
@@ -214,36 +250,6 @@ def deactivate_medicine(
     return {
         "message": "Medicine deactivated successfully"
     }
-
-
-@router.get("/medicines/expiring")
-def get_expiring_medicines(
-    current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db)
-):
-    if current_user.role not in {
-        "admin",
-        "pharmacist",
-        "department_admin"
-    }:
-        raise HTTPException(
-            status_code=403,
-            detail="Not authorized"
-        )
-
-    now = datetime.now(timezone.utc)
-
-    return (
-        db.query(Medicine)
-        .filter(
-            Medicine.is_active == True,
-            Medicine.expiry_date <= now
-        )
-        .order_by(
-            Medicine.expiry_date.asc()
-        )
-        .all()
-    )
 
 
 @router.post("/dispense/", status_code=201)

@@ -12,7 +12,7 @@ router = APIRouter(prefix="/prediction", tags=["ML Prediction"])
 
 
 def require_clinical_ml_access(current_user: User):
-    if current_user.role not in {"admin", "sub_admin", "doctor"}:
+    if current_user.role not in {"admin", "sub_admin", "department_admin", "doctor"}:
         raise HTTPException(
             status_code=403,
             detail="Only admin, sub-admin, or doctor can run clinical risk prediction",

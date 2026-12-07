@@ -150,6 +150,10 @@ MedCore AI provides tailored clinical workflows across 10 specialized portals:
     - Public doctor search by department and specialization.
     - Online OPD appointment reservation and instant booking confirmations.
 
+11. **Real-Time Hospital Chat & Clinical Messaging**
+    - Role-scoped WebSocket messaging across hospital-wide staff channels, department rooms, and direct messages (DMs).
+    - Strict privacy isolation: patients only communicate with assigned care staff, while staff channels and profile details remain protected.
+
 ---
 
 ## AI & Machine Learning Engine
@@ -170,11 +174,11 @@ When medical reference documents (PDF, DOCX, TXT, OCR-scanned images) are upload
 - Features a liquid-glass gradient progress bar with active shimmer animation, live numerical percentage readouts, and streamed worker terminal log lines.
 
 ### Clinical AI Assistant & Medical Grounding
-- **Dual-Engine LLM**: Powered by **Groq OpenAI OSS** (Llama 3 / Mixtral) with automated fallback to **Google Gemini 3.7 Flash**.
-- **Context Grounding**: Every prompt is dynamically grounded with:
-  1. Semantic chunks retrieved from verified hospital knowledge and WHO clinical guidelines.
-  2. Patient-specific EHR vitals, lab reports, and medication histories.
-- Formatted markdown output with citation tags, clinical cautions, and dosage recommendations.
+- **Dual-Engine LLM**: Powered by **Groq (`openai/gpt-oss-120b`)** with automated fallback to **Google Gemini (`gemini-2.5-flash`)** and startup RAG pre-warming for low-latency responses.
+- **Smart Context Routing**:
+  1. **Hospital & Patient Queries**: Database count, directory, and patient-specific EHR queries pull live, role-authorized records from PostgreSQL without triggering unrelated PDF citations.
+  2. **Medical Guideline Queries**: Clinical reference questions retrieve semantic chunks from indexed medical knowledge and WHO guidelines in ChromaDB.
+- Formatted markdown output with citation tags, clinical cautions, and role-scoped data boundaries.
 
 ### Predictive Risk Classification & Clustering
 - **Supervised Risk Classification**: Trained Random Forest & Logistic Regression classifiers assess patient vitals (Glucose, Systolic BP, BMI, Cholesterol, Heart Rate) to determine cardiovascular and metabolic risk tiers (`Low`, `Medium`, `High`, `Critical`).
@@ -236,8 +240,11 @@ healthcare_ai/
 │   │   ├── hms_housekeeping.py       # Bed sanitization & ward hygiene
 │   │   ├── hms_canteen.py            # Hospital meals & therapeutic diet
 │   │   ├── hms_staff.py              # Staff rosters & shift assignments
+│   │   ├── chat.py                   # Real-time WebSocket & REST hospital chat
 │   │   └── public_portal.py          # Public booking & doctor catalog
 │   ├── services/                     # Business logic & background workers
+│   │   ├── access_service.py         # Role-scoped patient access control
+│   │   ├── chat_service.py           # WebSocket connection manager & chat logic
 │   │   ├── rag_service.py            # Chunking, vector embedding & search
 │   │   ├── rag_progress.py           # Redis progress state & SSE event generator
 │   │   ├── rag_queue.py              # RQ job dispatcher
@@ -330,7 +337,7 @@ GROQ_API_KEY=your_groq_api_key_here
 GROQ_MODEL=openai/gpt-oss-120b
 
 GEMINI_API_KEY=your_gemini_api_key_here
-GEMINI_MODEL=gemini-3.7-flash
+GEMINI_MODEL=gemini-2.5-flash
 
 # Frontend Origin
 FRONTEND_URL=http://localhost:5173
@@ -437,6 +444,7 @@ The system enforces strict permission boundaries according to hospital governanc
 | Role Identifier | Description | Accessible Workspace |
 |---|---|---|
 | `admin` | Super Administrator & Hospital Medical Director | Full Command, Staff Governance, ML/RAG Controls |
+| `sub_admin` / `department_admin` | Delegated Operations & Department Administrators | Hospital Operations, Patients, AI/ML & Staff Support |
 | `doctor` | Attending Physicians, Specialists, Surgeons | Clinical Consultations, EHR, Lab Orders, Rx, Critical Care |
 | `nurse` | Inpatient Ward Nurses & Critical Care Staff | Vitals Monitoring, Bed Management, Shift Handover |
 | `lab_technician` | Diagnostics Pathology Specialists | Lab Queue, Diagnostic Test Entry, Printable Reports |

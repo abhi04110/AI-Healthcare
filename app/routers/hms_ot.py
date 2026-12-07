@@ -17,12 +17,15 @@ router = APIRouter(
 
 ALLOWED_CREATE_ROLES = {
     "admin",
+    "sub_admin",
     "department_admin",
     "doctor"
 }
 
 ALLOWED_UPDATE_ROLES = {
     "admin",
+    "sub_admin",
+    "department_admin",
     "doctor",
     "nurse"
 }
@@ -145,7 +148,7 @@ def get_ot_cases(
 ):
     query = db.query(OperationTheatreCase)
 
-    if current_user.role == "admin":
+    if current_user.role in {"admin", "sub_admin", "department_admin"}:
         cases = query.order_by(
             OperationTheatreCase.scheduled_at.asc()
         ).all()
@@ -190,7 +193,7 @@ def get_ot_case(
             detail="OT case not found"
         )
 
-    if current_user.role == "admin":
+    if current_user.role in {"admin", "sub_admin", "department_admin"}:
         return case
 
     if current_user.role == "doctor":

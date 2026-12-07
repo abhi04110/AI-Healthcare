@@ -38,6 +38,7 @@ def create_bill(
 ):
     if current_user.role not in {
         "admin",
+        "sub_admin",
         "department_admin",
         "receptionist"
     }:
@@ -116,6 +117,7 @@ def get_bills(
 ):
     if current_user.role not in {
         "admin",
+        "sub_admin",
         "department_admin",
         "receptionist",
         "doctor"
@@ -142,6 +144,7 @@ def get_bill(
 ):
     if current_user.role not in {
         "admin",
+        "sub_admin",
         "department_admin",
         "receptionist",
         "doctor"
@@ -183,6 +186,7 @@ def add_bill_item(
 ):
     if current_user.role not in {
         "admin",
+        "sub_admin",
         "department_admin",
         "receptionist"
     }:
@@ -269,6 +273,7 @@ def update_bill_payment(
 ):
     if current_user.role not in {
         "admin",
+        "sub_admin",
         "department_admin",
         "receptionist"
     }:
@@ -324,6 +329,7 @@ def get_patient_bills(
 ):
     if current_user.role not in {
         "admin",
+        "sub_admin",
         "department_admin",
         "receptionist",
         "doctor"

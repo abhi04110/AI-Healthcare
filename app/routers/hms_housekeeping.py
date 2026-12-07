@@ -17,12 +17,14 @@ router = APIRouter(
 
 CREATE_ROLES = {
     "admin",
+    "sub_admin",
     "department_admin",
     "housekeeping_supervisor"
 }
 
 UPDATE_ROLES = {
     "admin",
+    "sub_admin",
     "department_admin",
     "housekeeping_supervisor",
     "housekeeping_worker"
@@ -103,7 +105,7 @@ def get_housekeeping_tasks(
 ):
     query = db.query(HousekeepingTask)
 
-    if current_user.role == "admin":
+    if current_user.role in {"admin", "sub_admin"}:
         tasks = query.order_by(
             HousekeepingTask.created_at.desc()
         ).all()
@@ -150,7 +152,7 @@ def get_housekeeping_task(
             detail="Housekeeping task not found"
         )
 
-    if current_user.role == "admin":
+    if current_user.role in {"admin", "sub_admin"}:
         return task
 
     if current_user.role in {

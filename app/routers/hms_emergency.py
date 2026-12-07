@@ -25,6 +25,7 @@ def create_emergency_case(
 ):
     allowed_roles = {
         "admin",
+        "sub_admin",
         "department_admin",
         "doctor",
         "nurse",
@@ -118,7 +119,7 @@ def get_emergency_cases(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    if current_user.role == "admin":
+    if current_user.role in {"admin", "sub_admin", "department_admin"}:
         return (
             db.query(EmergencyCase)
             .order_by(EmergencyCase.created_at.desc())
@@ -173,7 +174,7 @@ def get_emergency_case(
             detail="Emergency case not found"
         )
 
-    if current_user.role == "admin":
+    if current_user.role in {"admin", "sub_admin", "department_admin"}:
         return emergency
 
     if current_user.role == "doctor":
@@ -210,6 +211,8 @@ def update_emergency_status(
 ):
     if current_user.role not in {
         "admin",
+        "sub_admin",
+        "department_admin",
         "doctor",
         "nurse"
     }:

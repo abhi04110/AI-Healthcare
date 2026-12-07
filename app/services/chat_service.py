@@ -575,10 +575,53 @@ def get_staff_workspace_data(db: Session, current_user_id: int) -> dict:
     }
 
 
-def get_staff_profile_detail(db: Session, user_id: int) -> dict:
+def get_eligible_chat_recipient_ids(
+    db: Session,
+    channel_type: str,
+    department_id: Optional[int] = None,
+    sender_id: Optional[int] = None,
+    recipient_id: Optional[int] = None,
+) -> List[int]:
+    """Return user IDs allowed to receive real-time events for a given chat channel."""
+    if channel_type == "dm":
+        ids = [uid for uid in (sender_id, recipient_id) if uid is not None]
+        return list(dict.fromkeys(ids))
+
+    if channel_type == "hospital":
+        rows = db.query(User.id).filter(User.role != "patient").all()
+        return [uid for (uid,) in rows]
+
+    if channel_type == "department" and department_id is not None:
+        admin_rows = (
+            db.query(User.id)
+            .filter(User.role.in_(("admin", "sub_admin", "department_admin")))
+            .all()
+        )
+        dept_rows = (
+            db.query(StaffProfile.user_id)
+            .join(User, User.id == StaffProfile.user_id)
+            .filter(
+                StaffProfile.department_id == department_id,
+                User.role != "patient",
+            )
+            .all()
+        )
+        return list(dict.fromkeys([uid for (uid,) in admin_rows] + [uid for (uid,) in dept_rows]))
+
+    return []
+
+
+def get_staff_profile_detail(db: Session, user_id: int, current_user: Optional[User] = None) -> dict:
     user = db.query(User).filter(User.id == user_id).first()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
+
+    if current_user and current_user.role == "patient":
+        if user.role == "patient" and current_user.id != user.id:
+            raise HTTPException(
+                status_code=403,
+                detail="Patients are not authorized to view other patients' profiles",
+            )
 
     if user.role == "patient":
         patient = db.query(Patient).filter(Patient.user_id == user_id).first()

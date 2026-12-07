@@ -108,6 +108,7 @@ def get_all_menu_items(
 ):
     allowed_roles = {
         "admin",
+        "sub_admin",
         "department_admin",
         "canteen_manager",
         "canteen_worker"
