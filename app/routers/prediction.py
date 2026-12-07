@@ -122,23 +122,48 @@ def predict_patient_health_risk(
     require_clinical_ml_access(current_user)
     patient = get_patient_service(patient_id, current_user, db)
 
-    health_record = (
+    records = (
         db.query(HealthRecord)
         .filter(HealthRecord.patient_id == patient.id)
         .order_by(HealthRecord.created_at.desc(), HealthRecord.id.desc())
-        .first()
+        .all()
     )
-    if not health_record:
+    if not records:
         raise HTTPException(status_code=404, detail="No health record found for this patient")
 
-    required = {
-        "glucose": health_record.glucose,
-        "blood_pressure": health_record.blood_pressure,
-        "bmi": health_record.bmi,
-        "cholesterol": health_record.cholesterol,
-        "heart_rate": health_record.heart_rate,
-    }
-    missing = [name for name, value in required.items() if value is None]
+    # Prefer the latest complete record; if the newest record is partial/blank (e.g. from OCR),
+    # fall back to the latest non-null measurement for each required ML feature across records.
+    complete_record = next(
+        (
+            r for r in records
+            if all(
+                val is not None
+                for val in (r.glucose, r.blood_pressure, r.bmi, r.cholesterol, r.heart_rate)
+            )
+        ),
+        None,
+    )
+
+    if complete_record is not None:
+        health_record = complete_record
+        features = {
+            "glucose": complete_record.glucose,
+            "blood_pressure": complete_record.blood_pressure,
+            "bmi": complete_record.bmi,
+            "cholesterol": complete_record.cholesterol,
+            "heart_rate": complete_record.heart_rate,
+        }
+    else:
+        health_record = records[0]
+        features = {
+            "glucose": next((r.glucose for r in records if r.glucose is not None), None),
+            "blood_pressure": next((r.blood_pressure for r in records if r.blood_pressure is not None), None),
+            "bmi": next((r.bmi for r in records if r.bmi is not None), None),
+            "cholesterol": next((r.cholesterol for r in records if r.cholesterol is not None), None),
+            "heart_rate": next((r.heart_rate for r in records if r.heart_rate is not None), None),
+        }
+
+    missing = [name for name, value in features.items() if value is None]
     if missing:
         raise HTTPException(
             status_code=400,
@@ -148,11 +173,11 @@ def predict_patient_health_risk(
     try:
         result = predict_risk(
             age=patient.age,
-            glucose=health_record.glucose,
-            blood_pressure=health_record.blood_pressure,
-            bmi=health_record.bmi,
-            cholesterol=health_record.cholesterol,
-            heart_rate=health_record.heart_rate,
+            glucose=features["glucose"],
+            blood_pressure=features["blood_pressure"],
+            bmi=features["bmi"],
+            cholesterol=features["cholesterol"],
+            heart_rate=features["heart_rate"],
         )
         prediction = RiskPrediction(
             patient_id=patient.id,
@@ -176,7 +201,7 @@ def predict_patient_health_risk(
             "health_record": {
                 "patient_id": patient.id,
                 "created_at": health_record.created_at.isoformat() if health_record.created_at else None,
-                **required,
+                **features,
             },
             "prediction": result,
             "data_source": "PostgreSQL patient health record",

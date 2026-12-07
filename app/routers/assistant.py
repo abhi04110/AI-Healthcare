@@ -861,7 +861,7 @@ async def ask_healthcare_assistant(
                     timeout=8.0,
                 )
                 # Filter weak matches so unrelated pages are not presented as sources.
-                rag_chunks = [chunk for chunk in rag_chunks if float(chunk.get("similarity", 0)) >= 0.35]
+                rag_chunks = [chunk for chunk in rag_chunks if float(chunk.get("similarity", 0)) >= 0.22]
         except asyncio.TimeoutError:
             rag_warning = "Medical reference search timed out; continuing with healthcare reasoning."
             rag_chunks = []

@@ -74,7 +74,6 @@ def _embedding_model():
         return model_class(RAG_EMBEDDING_MODEL)
 
 
-@lru_cache(maxsize=1)
 def _collection():
     chromadb, _ = _dependencies()
     from chromadb.config import Settings
@@ -89,11 +88,56 @@ def _collection():
     )
 
 
+def _active_knowledge_sources() -> set[str]:
+    """Return relative POSIX paths of documents currently present on disk."""
+    root = Path(MEDICAL_KNOWLEDGE_DIR).resolve()
+    if not root.exists():
+        return set()
+    return {
+        path.relative_to(root).as_posix()
+        for path in root.rglob("*")
+        if path.is_file() and path.suffix.lower() in SUPPORTED_EXTENSIONS
+    }
+
+
+def purge_stale_vectors() -> int:
+    """Remove ChromaDB vectors for documents that no longer exist in medical_knowledge."""
+    collection = _collection()
+    current_sources = _active_knowledge_sources()
+    current_keys = {_source_key(source) for source in current_sources}
+
+    indexed = collection.get(include=["metadatas"])
+    metadata_list = indexed.get("metadatas") or []
+
+    stale_keys = set()
+    for metadata in metadata_list:
+        if not metadata:
+            continue
+        key = metadata.get("source_key")
+        source = metadata.get("source")
+        if key and str(key) not in current_keys:
+            stale_keys.add(str(key))
+        elif not key and source and str(source) not in current_sources:
+            collection.delete(where={"source": str(source)})
+
+    deleted_chunks = 0
+    for key in stale_keys:
+        deleted_chunks += _delete_source_chunks(collection, key)
+
+    manifest = _read_status_manifest()
+    for relative_source in list(manifest):
+        if relative_source not in current_sources:
+            _remove_document_status(relative_source)
+
+    return deleted_chunks
+
+
 def prewarm_rag_resources() -> None:
-    """Pre-warm embedding model and vector collection in background thread so user queries run instantaneously."""
+    """Pre-warm embedding model, vector collection, and purge stale deleted docs on startup."""
     try:
         _embedding_model()
         _collection()
+        purge_stale_vectors()
     except Exception:
         pass
 
@@ -909,8 +953,25 @@ def retrieve_medical_knowledge(
         return []
 
     try:
+        active_sources = _active_knowledge_sources()
+        if not active_sources:
+            return []
+
         collection = _collection()
         count = collection.count()
+
+        # Ensure any newly uploaded/present file not yet in ChromaDB gets indexed automatically
+        existing_meta = collection.get(include=["metadatas"]).get("metadatas") or []
+        indexed_sources = {
+            str(m.get("source"))
+            for m in existing_meta
+            if m and m.get("source")
+        }
+        if any(src not in indexed_sources for src in active_sources):
+            ingest_medical_documents()
+            collection = _collection()
+            count = collection.count()
+
         if count == 0:
             return []
 
@@ -922,10 +983,11 @@ def retrieve_medical_knowledge(
         ).tolist()[0]
 
         limit = max(1, min(int(top_k or RAG_TOP_K), 8))
+        candidate_count = min(max(limit * 10, 40), count)
 
         result = collection.query(
             query_embeddings=[query_vector],
-            n_results=min(limit, count),
+            n_results=candidate_count,
             include=["documents", "metadatas", "distances"],
         )
 
@@ -933,7 +995,35 @@ def retrieve_medical_knowledge(
         metadatas = (result.get("metadatas") or [[]])[0]
         distances = (result.get("distances") or [[]])[0]
 
-        retrieved = []
+        # Self-healing fallback: if Chroma HNSW index is out-of-sync with SQLite (returns 0 despite count > 0),
+        # compute exact cosine distances directly from stored embeddings so active documents are never missed.
+        if not documents and count > 0:
+            import numpy as np
+
+            all_rows = collection.get(include=["documents", "metadatas", "embeddings"])
+            all_docs = all_rows.get("documents") or []
+            all_metas = all_rows.get("metadatas") or []
+            all_embs = all_rows.get("embeddings")
+            if all_docs and all_embs is not None and len(all_embs) == len(all_docs):
+                q_vec = np.asarray(query_vector, dtype=np.float32)
+                emb_matrix = np.asarray(all_embs, dtype=np.float32)
+                sims = emb_matrix @ q_vec
+                top_idx = np.argsort(-sims)[:candidate_count]
+                documents = [all_docs[i] for i in top_idx]
+                metadatas = [all_metas[i] for i in top_idx]
+                distances = [float(1.0 - sims[i]) for i in top_idx]
+
+        stop_words = {
+            "what", "is", "are", "the", "a", "an", "in", "on", "of", "to", "for",
+            "and", "or", "with", "according", "about", "how", "why", "when", "can",
+            "me", "tell", "give", "explain", "summarize", "from", "by", "as",
+        }
+        query_terms = [
+            t for t in re.findall(r"[a-z0-9]+", question.lower())
+            if len(t) >= 3 and t not in stop_words
+        ]
+
+        candidates = []
 
         for text, metadata, distance in zip(
             documents,
@@ -941,19 +1031,36 @@ def retrieve_medical_knowledge(
             distances,
         ):
             metadata = metadata or {}
+            source_name = str(metadata.get("source", "Unknown source"))
+            if source_name not in active_sources:
+                continue
             similarity = max(
                 0.0,
                 min(1.0, 1.0 - float(distance)),
             )
 
-            retrieved.append({
+            # Boost chunks whose text or filename matches important query terms (e.g., "who", "hypertension")
+            keyword_boost = 0.0
+            if query_terms:
+                haystack = f"{source_name} {text}".lower()
+                matched_terms = sum(1 for term in query_terms if term in haystack)
+                keyword_boost = 0.15 * (matched_terms / len(query_terms))
+                if any(term in source_name.lower() for term in query_terms):
+                    keyword_boost += 0.08
+
+            candidates.append({
                 "text": text,
-                "source": metadata.get("source", "Unknown source"),
+                "source": source_name,
                 "page": metadata.get("page"),
-                "similarity": round(similarity, 4),
+                "similarity": round(min(1.0, similarity + keyword_boost), 4),
+                "_raw_similarity": similarity,
             })
 
-        return retrieved
+        candidates.sort(key=lambda c: c["similarity"], reverse=True)
+        for item in candidates:
+            item.pop("_raw_similarity", None)
+
+        return candidates[:limit]
     except Exception:
         return []
 

@@ -19,6 +19,7 @@ import { Card, CardBody, CardHeader } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { EmptyState } from '@/components/ui/EmptyState';
+import WarpText from '@/components/ui/WarpText';
 
 function todayIso(): string {
   const now = new Date();
@@ -158,9 +159,29 @@ export function LandingBookingPage() {
               <Sparkles className="h-3.5 w-3.5 text-teal-300" />
               AI-Powered Hospital Operations & Clinical Intelligence
             </div>
-            <h1 className="text-3xl font-extrabold tracking-tight sm:text-4xl lg:text-5xl">
-              Precision Clinical Care & Unified Hospital Workflows
-            </h1>
+            <h1 className="sr-only">Precision Clinical Care &amp; Unified Hospital Workflows</h1>
+            <div className="w-full">
+              <WarpText
+                text={'Precision Clinical Care &\nUnified Hospital Workflows'}
+                warpStrength={0.08}
+                warpScale={1.7}
+                speed={0.55}
+                lens="bulge"
+                pointerInfluence={0.42}
+                pointerStrength={0.38}
+                refraction={0.018}
+                chromatic={0.35}
+                idleDrift={0.2}
+                ripple
+                clickRipple
+                intro
+                fontSize="clamp(2.1rem, 4.1vw, 3.25rem)"
+                fontWeight={800}
+                style={{ height: '185px', minHeight: '185px' }}
+                color="#ffffff"
+                letterSpacing="-0.03em"
+              />
+            </div>
             <p className="max-w-2xl text-sm leading-relaxed text-slate-200 sm:text-base">
               Book real-time doctor consultations online, track diagnostics and prescriptions, or
               sign in to your dedicated role portal across Clinical, Laboratory, Pharmacy, Canteen,

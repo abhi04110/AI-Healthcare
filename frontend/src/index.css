@@ -32,6 +32,91 @@
   }
 }
 
+/* Global Liquid Water-Lens & Ripple Interactions */
+.water-ripple-overlay {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 9998;
+}
+
+.water-click-ripple {
+  position: fixed;
+  border-radius: 9999px;
+  transform: translate(-50%, -50%) scale(0.12);
+  pointer-events: none;
+  background: radial-gradient(
+    circle,
+    rgba(56, 189, 248, 0.34) 0%,
+    rgba(20, 184, 166, 0.22) 38%,
+    rgba(2, 132, 199, 0.08) 65%,
+    transparent 74%
+  );
+  box-shadow:
+    0 0 0 1.5px rgba(56, 189, 248, 0.45),
+    0 0 18px rgba(56, 189, 248, 0.28),
+    inset 0 0 12px rgba(255, 255, 255, 0.35);
+  animation: waterRippleExpand 680ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes waterRippleExpand {
+  0% {
+    opacity: 0.95;
+    transform: translate(-50%, -50%) scale(0.12);
+  }
+  55% {
+    opacity: 0.65;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(1.15);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  button,
+  a[href],
+  [role="button"],
+  select,
+  input[type="submit"],
+  input[type="button"],
+  [data-liquid] {
+    transition:
+      transform 260ms cubic-bezier(0.22, 1, 0.36, 1),
+      box-shadow 260ms cubic-bezier(0.22, 1, 0.36, 1),
+      background-color 220ms ease,
+      border-color 220ms ease,
+      filter 220ms ease;
+    background-image: radial-gradient(
+      140px circle at var(--water-x, 50%) var(--water-y, 50%),
+      rgba(56, 189, 248, 0.14),
+      transparent 70%
+    );
+  }
+
+  button:not(:disabled):hover,
+  a[href]:hover,
+  [role="button"]:hover,
+  select:not(:disabled):hover,
+  input[type="submit"]:not(:disabled):hover,
+  input[type="button"]:not(:disabled):hover,
+  [data-liquid]:hover {
+    transform: translateY(-1px) scale(1.015);
+    box-shadow: 0 6px 20px -6px rgba(14, 165, 233, 0.28);
+  }
+
+  button:not(:disabled):active,
+  a[href]:active,
+  [role="button"]:active,
+  select:not(:disabled):active,
+  input[type="submit"]:not(:disabled):active,
+  input[type="button"]:not(:disabled):active,
+  [data-liquid]:active {
+    transform: scale(0.975);
+  }
+}
+
 @media print {
   .no-print {
     display: none !important;

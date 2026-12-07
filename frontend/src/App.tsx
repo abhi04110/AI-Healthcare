@@ -67,6 +67,7 @@ import { PatientProfilePage } from '@/pages/patient/PatientProfilePage';
 import { PatientChatPage } from '@/pages/patient/PatientChatPage';
 import { StaffChatPage } from '@/pages/chat/StaffChatPage';
 import { GlowCursor } from '@/components/ui/GlowCursor';
+import { LiquidInteractionLayer } from '@/components/ui/LiquidInteractionLayer';
 import type { UserRole } from '@/types/api';
 
 const ALL_STAFF_ROLES: UserRole[] = [
@@ -123,6 +124,7 @@ export function App() {
                   theme="dark"
                   className="fixed inset-0 pointer-events-none z-[9999]"
                 />
+                <LiquidInteractionLayer />
                 <Routes>
                 {/* Public Routes */}
                 <Route path="/" element={<LandingBookingPage />} />
